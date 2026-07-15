@@ -1,0 +1,16 @@
+{
+  "name": "datian/app",
+  "description": "Datian application",
+  "type": "project",
+  "license": "proprietary",
+  "repositories": [
+    {
+      "type": "vcs",
+      "url": "https://github.com/damianuhx/datian-core.git"
+    }
+  ],
+  "require": {
+    "php": "^8.2",
+    "damianuhx/datian-core": "dev-main"
+  }
+}

@@ -37,11 +37,16 @@ overwrite application files.
 
 ## Installation
 
-Composer package:
+Until the package is registered on Packagist, configure the Git repository once
+and require the development branch explicitly:
 
 ```sh
-composer require damianuhx/datian-core
+composer config repositories.datian-core vcs https://github.com/damianuhx/datian-core.git
+composer require damianuhx/datian-core:dev-main
 ```
+
+After tagged releases are published through Packagist, the normal
+`composer require damianuhx/datian-core` command is sufficient.
 
 The included `skeleton/index.php` supports both Composer installation and a
 checkout at `datian-core/` for source development.
