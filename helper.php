@@ -1,310 +1,361 @@
 <?php
-$db = mysqli_connect(DB_HOST, DB_USER, DB_PASSWORD, DB_NAME);
+include_once __DIR__ . '/context.php';
+$datian =& datian_bootstrap();
 
-function sql_escape($string){
-    global $db;
-    return mysqli_real_escape_string($db, $string);
-}
-
-//executes sql command and returns message;
-function sql_set($sql, $return_id=false)
+function datian_connect_database()
 {
-    global $db;
-    inf ($sql, 'SQL set');
-    $message=mysqli_query($db, $sql);
-    if ($return_id){
-        return mysqli_insert_id($db);
+    global $datian;
+    if ($datian['db'] instanceof mysqli) {
+        return $datian['db'];
     }
-    inf ($sql, $message);
-    return $message;
+
+    $connector = datian_callback('connect_database');
+    $datian['db'] = $connector
+        ? $connector($datian)
+        : mysqli_connect(DB_HOST, DB_USER, DB_PASSWORD, DB_NAME);
+    if ($datian['db'] instanceof mysqli) {
+        mysqli_set_charset($datian['db'], 'utf8mb4');
+        mysqli_query($datian['db'], "SET time_zone = '+00:00'");
+    }
+    return $datian['db'];
 }
 
-//executes sql command and returns result as an array
+datian_connect_database();
+
+function sql_escape($string) { global $datian; return mysqli_real_escape_string($datian['db'], $string); }
+
+function sql_error()
+{
+    global $datian;
+    if (($datian['response']['status'] ?? 0) < 400) $datian['response']['status'] = 500;
+    warning('SQL error: ' . mysqli_error($datian['db']));
+}
+
+function sql_set($sql, $return_id = false)
+{
+    global $datian;
+    inf($sql, 'SQL set');
+    $result = mysqli_query($datian['db'], $sql);
+    if ($result === false) {
+        sql_error();
+    }
+    if ($return_id) {
+        return mysqli_insert_id($datian['db']);
+    }
+    inf($sql, $result);
+    return $result;
+}
+
 function sql_get($sql)
 {
-    echo $sql;
-    inf ($sql, 'SQL get');
-    global $db;
-    $daten=mysqli_query($db, $sql);
-    $return=[];
-
-    if (mysqli_error($db)){
-        echo (mysqli_error($db));
+    global $datian;
+    inf($sql, 'SQL get');
+    $result = mysqli_query($datian['db'], $sql);
+    if ($result === false) {
+        sql_error();
+        return [];
     }
-    while ($daten && $entry = (mysqli_fetch_assoc($daten)))
-    {
-        $return[]=$entry;
-    }
-    return $return;
+    return mysqli_fetch_all($result, MYSQLI_ASSOC);
 }
 
-
-//get entry from model for a specific table and fieldname
 function get_model($table, $key)
 {
-    global $m;
-    if (isset($m[$table][$key]))
-    {
-        //validate if all required parameters are set or set default values
-        return $m[$table][$key];
-    }
-    else{
-        inf ('Model of table '.$table.' and key '.$key.' not found.');
-        return [''];
-    }
+    global $datian;
+    if (isset($datian['registry']['models'][$table][$key])) return $datian['registry']['models'][$table][$key];
+    inf('Model of table ' . $table . ' and key ' . $key . ' not found.');
+    return [''];
 }
 
-//converts array of conditions to SQL WHERE string
-function where2string($where){
-    $return='';
-    if (is_array($where) && count($where)){
-        $return=' WHERE ';
-        foreach ($where as $condition){
-            $return.=$condition.' AND ';
-        }
-        $return=substr($return, 0, -5);
-    }
-    return $return;
-}
+function where2string($where) { return is_array($where) && $where ? ' WHERE ' . implode(' AND ', $where) : ''; }
 
-function append2string($append){
-    $return='';
-    if (is_array($append) && count($append)){
-        $return=' ';
-        foreach ($append as $condition){
-            $return.=sql_escape($condition).' ';
-        }
-        $return=substr($return, 0, -1);
-    }
-    return $return;
-}
+function append2string($append) { return is_array($append) && $append ? ' ' . implode(' ', array_map('sql_escape', $append)) : ''; }
 
-//converts array of keys to SQL SELECT string, 
-//i.e. all keys if they are strings and are not rkeys and hold an array
-function select2string($array, $table){
-    $select = 'id, ';
-        foreach($array as $key=>$value){   
-            if(substr($key,0,1)!=='_')
-            {
-                if (!is_numeric($key) && !(get_model($table, $key)[0]=='rkey') && is_array($value)){ 
-                    $select.='`'.$key.'`, '; 
-                }
-            }
+function normalize_api_timestamps($value, $key = null)
+{
+    if (is_array($value)) {
+        foreach ($value as $childKey => $childValue) {
+            $value[$childKey] = normalize_api_timestamps($childValue, is_string($childKey) ? $childKey : null);
         }
-        $select=substr($select, 0, -2);
-        //if ($select=='id, 0'){$select='*';}
-        return $select;
+        return $value;
+    }
+
+    if (!is_string($key) || !is_string($value) ||
+        (!str_ends_with($key, '_at') && !str_ends_with($key, 'valid_until'))) {
+        return $value;
+    }
+
+    $trimmed = trim($value);
+    if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $trimmed)) {
+        return $value;
+    }
+
+    return str_replace(' ', 'T', $trimmed) . 'Z';
 }
 
 function json($array) 
 {
-    echo(json_encode($array));
+    $array = normalize_api_timestamps($array);
+    $options = JSON_UNESCAPED_UNICODE | (defined('JSON_INVALID_UTF8_SUBSTITUTE') ? JSON_INVALID_UTF8_SUBSTITUTE : 0);
+    $json = json_encode($array, $options);
+    if ($json === false) {
+        $json = json_encode(
+            ['error' => 'json_encode failed', 'message' => json_last_error_msg()],
+            JSON_UNESCAPED_UNICODE
+        );
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    echo $json;
 }
 
-//********************** */
-
-//for debuging: show array
-
-
-//for debugging: show string
-function inf($value, $key=''){
-    if (DEBUG)
-    {
-        global $return;
-        if (strlen($key)){
-            $count=0;
-            while (array_key_exists($key.'_'.$count, $return['debug'])){
-                $count++;
-            }
-            $return['debug'][$key.'_'.$count]=$value;
-        }
-        else{
-            $return['debug'][]=$value;
-        }
-    }
-}
-
-function warning($text, $warning=true){
-    global $return;
-    if ($warning){
-        $return['warning'].=$text.' ';
-    }
-    else {
-        $return['message'].=$text.' ';
-    }
-}
-
-//not used yet?
-function subarray_search($needle, $array, $field=false)
+function request_headers()
 {
-    foreach ($array as $key=>$subarray){
-        if ($field==false){
-            if (in_array($needle, $subarray))
-            {
-                return ($subarray);
-            }
-        }
-        else{
-            if ($subarray[$field]==$needle)
-            {
-                return ($subarray);
-            }
+    foreach (['getallheaders', 'apache_request_headers'] as $function) {
+        if (function_exists($function) && is_array($headers = $function())) {
+            return $headers;
         }
     }
-    return [];
+
+    $headers = [];
+    foreach ($_SERVER as $key => $value) {
+        if (!is_string($key)) {
+            continue;
+        }
+        if (str_starts_with($key, 'HTTP_')) {
+            $key = substr($key, 5);
+        } elseif (!in_array($key, ['CONTENT_TYPE', 'CONTENT_LENGTH', 'CONTENT_MD5'], true)) {
+            continue;
+        }
+        $name = str_replace(' ', '-', ucwords(strtolower(str_replace('_', ' ', $key))));
+        $headers[$name] = $value;
+    }
+    return $headers;
 }
 
-//returns user by token in authorisation header (token is requzested by user/login.php)
-function get_user(){
-    $headers = apache_request_headers();
-    inf($headers, 'headers');
-    $token=$headers['Authorization'] ?? null;
-    if ($token)
-    {
-        $token=sql_escape($token);
-        $return = sql_get('SELECT * FROM `da_user` WHERE token = "'.$token.'" AND valid_until>=NOW();');
-        if (count($return)){
-            inf ($return[0], 'user');
-            return $return[0];
-        }
-        else{
-            inf ('Invalid Token');
-            return [];
-        }
+function inf($value, $key = '')
+{
+    if (!DEBUG) {
+        return;
     }
-    else{
-        return [];
+    global $datian;
+    if (!strlen($key)) {
+        $datian['response']['debug'][] = $value;
+        return;
     }
+    for ($count = 0; array_key_exists($key . '_' . $count, $datian['response']['debug']); $count++);
+    $datian['response']['debug'][$key . '_' . $count] = $value;
 }
 
-function user_role($role){
-    global $user;
-    if (isset($user[$role]) && $user[$role]){
-        inf ('Access granted');
-    }
-    else{
-        abort('You don\'t have the permission to access this resource.');
-    }
+function warning($text, $warning = true) { global $datian; $datian['response'][$warning ? 'warning' : 'message'] .= $text . ' '; }
+
+function get_user()
+{
+    global $datian;
+    $resolver = datian_callback('resolve_user');
+    $user = $resolver ? $resolver(request_headers(), $datian) : [];
+    return is_array($user) ? $user : [];
 }
 
-//snippet: include file: snippets/$snippet.php
-//target: name (string) of variable name to validate
-//array: the whole entry including the variable to validate
-//args: arguments to forward to code
-//lib: collection of keywords for snippets for this variable, defined in the model
-//->call all snippet-calls predefined in the model by a single keyword
-function snippet($snippet, $key, &$data, $args, $lib){
-    $value = &$data[$key];
-    if (is_numeric($snippet) && is_string($args))
-    {
-        foreach ($lib[$args] ?? [] as $libsnippet=>$libargs)
-        {
+function user_role_value($userRow) {
+    $resolver = datian_callback('user_role');
+    if ($resolver) return intval($resolver($userRow));
+    if (!is_array($userRow)) return 0;
+    $role = $userRow['role'] ?? null;
+    return $role === null || $role === '' ? 1 : (int) $role;
+}
+
+function user_is_admin() {
+    global $datian;
+    $resolver = datian_callback('is_admin');
+    return $resolver ? (bool) $resolver($datian['request']['user'], $datian) : user_role_value($datian['request']['user']) >= 3;
+}
+
+function snippet($snippet, $key, &$data, $args, $lib)
+{
+    global $datian;
+    if (is_numeric($snippet) && is_string($args)) {
+        foreach ($lib[$args] ?? [] as $libsnippet => $libargs) {
             snippet($libsnippet, $key, $data, $libargs, $lib);
         }
+        return;
     }
-    else{
-        include 'snippets/'.$snippet.'.php';
+
+    $previousSnippet = $datian['snippet'];
+    $datian['snippet'] = ['name' => $snippet, 'key' => $key, 'args' => $args, 'lib' => $lib];
+    $datian['snippet']['data'] =& $data;
+    $datian['snippet']['value'] =& $data[$key];
+    $snippetPath = datian_resolve_file('snippets', $snippet . '.php');
+    if ($snippetPath === null) {
+        warning('Snippet nicht gefunden: ' . $snippet);
+        $datian['snippet'] = $previousSnippet;
+        return;
     }
-    //return $data[$key]; //is a return needed???
+    include $snippetPath;
+    $datian['snippet'] = $previousSnippet;
 }
 
-function abort($message, $status=500){
-    warning($message);
-    http_response_code($status);
-    //global $return;
-    //return $return;
-    terminate();
-    //exit;
-}
-
-function terminate(){
-    global $return;
-    if (DEBUG)
-    {
-        global $microtime;
-        $return['log']['time'] = number_format((microtime(true)-$microtime)*1000, 0).'ms';
+function terminate()
+{
+    global $datian;
+    if (DEBUG) {
+        $datian['response']['log']['time'] = number_format((microtime(true) - $datian['runtime']['microtime']) * 1000, 0) . 'ms';
         inf(ob_get_contents(), 'output');
     }
-    http_response_code($return['status'] ?? 200);
+    http_response_code($datian['response']['status'] ?? 200);
     ob_end_clean();
-    json($return);
+    json($datian['response']);
     exit;
 }
 
-function random($n) {
+function random($n)
+{
     $characters = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
     $randomString = '';
- 
-    for ($i = 0; $i < $n; $i++) {
-        $index = rand(0, strlen($characters) - 1);
-        $randomString .= $characters[$index];
+
+    for ($i = 0, $max = strlen($characters) - 1; $i < $n; $i++) {
+        $randomString .= $characters[rand(0, $max)];
     }
- 
     return $randomString;
 }
 
-//Serving a route. Needs the method and an array and it will call get or set methods
-function serve($array, $methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE'], $middleware=[]){
-    global $method;
-    global $return;
-    global $data;
-    global $paras;
+function serve_normalize_hooks($beforeOrHooks = [], $after = [])
+{
+    if (is_array($beforeOrHooks) && isset($beforeOrHooks['snippetorder']) && is_array($beforeOrHooks['snippetorder'])) {
+        $hooks = $beforeOrHooks['snippetorder'];
+    } elseif (is_array($beforeOrHooks) && (isset($beforeOrHooks['before']) || isset($beforeOrHooks['after']))) {
+        $hooks = $beforeOrHooks;
+    } else {
+        $hooks = ['before' => $beforeOrHooks, 'after' => $after];
+    }
 
-    inf ($data, 'sent json data');
-    if (in_array($method, $methods)){
-        foreach ($middleware as $snippet=>$arguments){
-            //execute middleware
+    foreach (['before', 'after'] as $stage) {
+        $hooks[$stage] = $hooks[$stage] ?? [];
+        if (!is_array($hooks[$stage])) {
+            $hooks[$stage] = [$hooks[$stage]];
         }
-        if ($method=='GET'){
-            if (!count($paras)){ //if !isset id
-                $return['data']= array_merge($return['data'], get($array));
-            }
-            else{ //if the call has a parameter for the id just get the single entry, it's only done for the first entry in the array
-                reset($array);
-                $key = key($array);
-                $array[$key]=array_merge(['_where'=>['id = '.$paras[0]]], $array[$key]);
-                $return['data']= array_merge($return['data'], get($array));
-                reset($return['data']);
-                $key = key($return['data']);
-                $return['data']=$return['data'][$key][0] ?? [];
-            }
+    }
+    return ['before' => $hooks['before'], 'after' => $hooks['after']];
+}
+
+function serve_run_hook($hook, $arguments, &$context)
+{
+    global $datian;
+
+    if (is_array($hook) && isset($hook['callback'])) {
+        $hook = $hook['callback'];
+    }
+    if (is_callable($hook)) {
+        $hook($context, $arguments);
+        return;
+    }
+    if (!is_string($hook) || $hook === '') {
+        return;
+    }
+
+    $previousServe = $datian['serve'];
+    $datian['serve'] = ['arguments' => $arguments];
+    $datian['serve']['context'] =& $context;
+    foreach (['array', 'data', 'paras', 'response', 'table_array', 'entries'] as $key) {
+        if (array_key_exists($key, $context)) {
+            $datian['serve'][$key] =& $context[$key];
         }
-        else{
-            foreach ($array as $key=>$value)
-            {
-                set(
-                    $key,
-                    $value, 
-                    [$data],
-                    $method
-                );
-            }
+    }
+    $hookPath = datian_resolve_file('snippets', $hook . '.php');
+    if ($hookPath === null) {
+        warning('Serve-Hook nicht gefunden: ' . $hook);
+        $datian['serve'] = $previousServe;
+        return;
+    }
+    include $hookPath;
+    $datian['serve'] = $previousServe;
+}
+
+function serve_run_hooks($stage, $hooks, &$context)
+{
+    foreach ($hooks[$stage] ?? [] as $hook => $arguments) {
+        if (is_int($hook)) {
+            $hook = $arguments;
+            $arguments = [];
+        }
+        serve_run_hook($hook, $arguments, $context);
+        if (!empty($context['stop']) || !empty($context['handled'])) {
+            break;
         }
     }
 }
 
-function all($table, &$array){
-    global $m;
-    foreach ($m[$table] as $key=>$value){
-        if (!in_array($value[0], ['id', 'rkey', 'password', 'token'])){
-            if (!isset($array[$key])){
-                $array[$key]=[];
+function serve($array, $methods = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'], $beforeOrHooks = [], $after = [])
+{
+    global $datian;
+
+    $serveMode = ($datian['config']['mode'] ?? '') ?: (defined('DATIAN_MODE') ? DATIAN_MODE : getenv('DATIAN_MODE'));
+    if (strtolower(trim((string) $serveMode)) === 'export2svelte') {
+        require_once __DIR__ . '/export2svelte.php';
+        return export2svelte($array, $methods, $beforeOrHooks, $after);
+    }
+
+    $request =& $datian['request'];
+    $response =& $datian['response'];
+    $method =& $request['method'];
+
+    inf($request['data'], 'sent json data');
+    $hooks = serve_normalize_hooks($beforeOrHooks, $after);
+    $context = [
+        'array' => &$array,
+        'methods' => $methods,
+        'method' => $method,
+        'data' => &$request['data'],
+        'paras' => &$request['paras'],
+        'response' => &$response,
+        'handled' => false,
+        'stop' => false,
+    ];
+
+    serve_run_hooks('before', $hooks, $context);
+
+    if (!$context['handled'] && !$context['stop'] && in_array($method, $methods)) {
+        if ($method === 'GET') {
+            if (!$request['paras']) {
+                $response['data'] = array_merge($response['data'], get($array));
+            } else {
+                $key = array_key_first($array);
+                $idParam = trim((string) ($request['paras'][0] ?? ''));
+                if (!preg_match('/^[1-9][0-9]*$/', $idParam)) {
+                    $response['status'] = 400;
+                    warning('id ungültig');
+                    return;
+                }
+                $array[$key] = array_merge(['_where' => ['id = ' . (int) $idParam]], $array[$key]);
+                $response['data'] = array_merge($response['data'], get($array));
+                $first = reset($response['data']);
+                $response['data'] = $first[0] ?? [];
             }
+        } else {
+            foreach ($array as $table => $config) {
+                set($table, $config, [$request['data']], $method);
+            }
+        }
+    }
+
+    serve_run_hooks('after', $hooks, $context);
+}
+
+function all($table, &$array)
+{
+    global $datian;
+    foreach ($datian['registry']['models'][$table] as $key => $value) {
+        if (!in_array($value[0], ['id', 'rkey', 'password', 'token']) && !isset($array[$key])) {
+            $array[$key] = [];
         }
     }
     unset($array[array_search('all', $array)]);
 }
 
-function flag($flag, $array){
+function flag($flag, $array)
+{
     foreach ($array as $key => $value) {
-        if (is_int($key)) {
-          if ($value==$flag){
+        if (is_int($key) && $value == $flag) {
             return true;
         }
-      }
     }
     return false;
 }
-
-
-?>

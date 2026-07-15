@@ -1,0 +1,23 @@
+{
+  "name": "damianuhx/datian-core",
+  "description": "Datian PHP backend runtime and Svelte contract exporter",
+  "type": "library",
+  "license": "MIT",
+  "require": {
+    "php": "^8.2",
+    "ext-json": "*",
+    "ext-mysqli": "*"
+  },
+  "autoload": {
+    "files": [
+      "context.php"
+    ]
+  },
+  "bin": [
+    "bin/datian-export"
+  ],
+  "scripts": {
+    "test": "php tests/run.php",
+    "lint": "find . -path './.git' -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l"
+  }
+}

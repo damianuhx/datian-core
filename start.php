@@ -1,59 +1,93 @@
 <?php
+
 ob_start();
-$microtime=microtime(true);
+include_once __DIR__ . '/context.php';
+$datian =& datian_bootstrap();
+$projectRoot = $datian['config']['paths']['project'] ?? getcwd();
+datian_configure_paths((string) $projectRoot);
+chdir(datian_path('project'));
+
+$datian['runtime']['microtime'] = microtime(true);
 error_reporting(E_ALL);
-ini_set('display_errors', 1);
 
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: *');
-header('Access-Control-Allow-Headers: *');
-
-include_once 'env.php';
-
-//require 'vendor/autoload.php';
-foreach (glob("settings/*.php") as $filename)
-{
-    include_once $filename;
+$envPath = datian_path('env');
+if ($envPath !== '' && is_readable($envPath)) {
+    include_once $envPath;
 }
 
-include_once 'datian-core/helper.php';
-include_once 'datian-core/crud.php';
+date_default_timezone_set('UTC');
+ini_set('display_errors', defined('DEBUG') && DEBUG ? '1' : '0');
 
-//make path an array
-$return = ['message'=>'', 'warning'=>'', 'debug'=>[], 'data'=>[], 'log'=>[] ];
-$path = $_SERVER['REQUEST_URI'];
-
-$path = explode( '?', $path)[0]; //omit GET parameters
-$path = explode( '//', $path); //get parameters after the "//"
-if (isset ($path[1])){ //if there are any parameters ...
-    $paras = explode('/', $path[1]); //...transform them to an array...
+foreach (datian_path_roots('settings') as $settingsRoot) {
+    foreach (glob($settingsRoot . '/*.php') ?: [] as $filename) {
+        include_once $filename;
+    }
 }
-else{
-    $paras = []; //...or else set an empty array
-}
-$path = $path[0];
+datian_configure_paths((string) $projectRoot);
 
-$path = substr($path, strlen(PATH)+1);
-$method = $_SERVER['REQUEST_METHOD'];
-if (DEBUG)
-{
-    $return['log']['method'] = $method;
-    $return['log']['input'] = file_get_contents("php://input");
+include_once __DIR__ . '/helper.php';
+include_once __DIR__ . '/crud.php';
+
+$bootstrapPath = datian_path('bootstrap');
+if ($bootstrapPath !== '' && is_readable($bootstrapPath)) {
+    include_once $bootstrapPath;
+}
+datian_configure_paths((string) $projectRoot);
+
+$cors = is_array($datian['config']['cors'] ?? null) ? $datian['config']['cors'] : [];
+header('Access-Control-Allow-Origin: ' . ($cors['origin'] ?? '*'));
+header('Access-Control-Allow-Methods: ' . ($cors['methods'] ?? '*'));
+header('Access-Control-Allow-Headers: ' . ($cors['headers'] ?? '*'));
+
+$datian['response'] = datian_default_response();
+$datian['request']['path'] = $_SERVER['REQUEST_URI'] ?? '/';
+$requestPath = $datian['request']['path'];
+
+$beforeRequest = datian_callback('before_request');
+if ($beforeRequest) {
+    $beforeRequest($datian);
 }
 
-$user = get_user();
+$pathParts = explode('?', $requestPath, 2)[0];
+$pathParts = explode('//', $pathParts, 2);
+$datian['request']['paras'] = isset($pathParts[1]) && $pathParts[1] !== ''
+    ? array_map('rawurldecode', explode('/', $pathParts[1]))
+    : [];
 
-$data = json_decode(file_get_contents("php://input"), TRUE);
+$routePath = $pathParts[0];
+$basePath = defined('PATH') ? (string) PATH : '';
+$routePath = substr($routePath, strlen($basePath) + 1);
+$routePath = trim((string) $routePath, '/');
+$datian['request']['method'] = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
-//  is_dir ( string $filename ) : bool — Prüft, ob der angegebene Dateiname ein Verzeichnis ist
-// file_exists ( string $filename ) : bool
-// Check file, check folder, Pass rest to function
-if ($path!=='')
-{
-    include_once 'routes/'.$path.'.php';
+if (defined('DEBUG') && DEBUG) {
+    $datian['response']['log']['method'] = $datian['request']['method'];
+    $datian['response']['log']['input'] = file_get_contents('php://input');
 }
-else {
-    include_once 'routes/index.php';
+
+if ($datian['request']['method'] === 'OPTIONS') {
+    http_response_code(200);
+    exit;
 }
+
+$datian['request']['user'] = get_user();
+$authorizeRequest = datian_callback('authorize_request');
+if ($authorizeRequest && $authorizeRequest($routePath, $datian['request']['user'], $datian) === false) {
+    terminate();
+}
+
+$input = file_get_contents('php://input');
+$datian['request']['data'] = json_decode($input, true);
+$datian['route'] = [];
+
+$routeFile = datian_resolve_file('routes', ($routePath !== '' ? $routePath : 'index') . '.php');
+if ($routeFile === null) {
+    $datian['response']['status'] = 404;
+    warning('Route nicht gefunden.');
+} else {
+    include_once $routeFile;
+}
+
 terminate();
+
 ?>

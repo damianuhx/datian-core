@@ -1,0 +1,6 @@
+.DS_Store
+/vendor/
+/composer.lock
+/skeleton/env.php
+/skeleton/export2svelte/generated/
+/skeleton/export2svelte/generated-contracts/

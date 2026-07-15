@@ -1,0 +1,6 @@
+/env.php
+/vendor/
+/storage/*
+!/storage/.gitkeep
+/export2svelte/generated/
+/export2svelte/generated-contracts/
