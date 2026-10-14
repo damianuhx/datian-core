@@ -3,6 +3,8 @@
 $tests = [
     __DIR__ . '/path_resolution_test.php',
     __DIR__ . '/export2svelte_test.php',
+    __DIR__ . '/serve_write_helpers_test.php',
+    __DIR__ . '/owned_validation_test.php',
 ];
 
 foreach ($tests as $test) {

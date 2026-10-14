@@ -86,6 +86,26 @@ if (!function_exists('serve_find_owned_id')) {
     }
 }
 
+if (!function_exists('serve_require_owned_id')) {
+    /** Resolve an owned row where the caller already performs its target check. */
+    function serve_require_owned_id(&$serveContext, &$response, $requestData, $paras, $table, $select = 'id', $options = [])
+    {
+        $idKey = trim((string) ($options['id_key'] ?? 'id'));
+        $id = serve_request_id(serve_request_data($requestData), $paras, $idKey);
+        if (!$id) {
+            serve_fail($serveContext, $response, intval($options['missing_status'] ?? 400), $options['missing_message'] ?? 'id fehlt');
+            return null;
+        }
+
+        $row = serve_find_owned_id($table, $id, $select, $options['owner'] ?? 'user');
+        if (!$row) {
+            serve_fail($serveContext, $response, intval($options['not_found_status'] ?? 404), $options['not_found_message'] ?? ($table . ' nicht gefunden'));
+            return null;
+        }
+        return $row;
+    }
+}
+
 if (!function_exists('serve_sql_identifier')) {
     function serve_sql_identifier($name)
     {

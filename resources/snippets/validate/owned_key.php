@@ -31,20 +31,14 @@ if ($table === '' || $column === '') {
     return;
 }
 
-$rows = sql_get(
-    'SELECT id FROM `' .
-        sql_escape($table) .
-        '` WHERE `' .
-        sql_escape($ownerColumn) .
-        '` = ' .
-        intval($datian['request']['user']['id'] ?? 0) .
-        ' AND `' .
-        sql_escape($column) .
-        '` = "' .
-        sql_escape($raw) .
-        '" LIMIT 1;'
-);
-if (!count($rows)) {
+include_once datian_resolve_file('snippets', 'helpers/serve.php');
+
+// Preserve the original owner/key predicate order and legacy identifier handling.
+$ownedRow = serve_find_owned_row($table, [
+    '`' . sql_escape($ownerColumn) . '` = ' . intval($datian['request']['user']['id'] ?? 0),
+    '`' . sql_escape($column) . '` = "' . sql_escape($raw) . '"',
+], 'id', false);
+if ($ownedRow === null) {
     $datian['response']['status'] = intval($datian['snippet']['args']['status'] ?? 404);
     warning($datian['snippet']['args']['message'] ?? ($datian['snippet']['key'] . ' nicht gefunden'));
     $datian['snippet']['data']['_serve_stop'] = true;

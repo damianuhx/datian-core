@@ -42,18 +42,14 @@ $ownerColumn = trim((string) ($datian['snippet']['args']['owner'] ?? 'user'));
 $id = intval($raw);
 $ownerId = intval($datian['request']['user']['id'] ?? 0);
 
-$rows = sql_get(
-    'SELECT id FROM `' .
-        sql_escape($table) .
-        '` WHERE id = ' .
-        $id .
-        ' AND `' .
-        sql_escape($ownerColumn) .
-        '` = ' .
-        $ownerId .
-        ' LIMIT 1;'
-);
-if (!count($rows)) {
+include_once datian_resolve_file('snippets', 'helpers/serve.php');
+
+// Keep ownership mandatory; an empty table retains its legacy SQL error path.
+$conditions = ['id = ' . $id, '`' . sql_escape($ownerColumn) . '` = ' . $ownerId];
+$ownedRow = $table === ''
+    ? (sql_get('SELECT id FROM `` WHERE ' . implode(' AND ', $conditions) . ' LIMIT 1;')[0] ?? null)
+    : serve_find_owned_row($table, $conditions, 'id', false);
+if ($ownedRow === null) {
     $datian['response']['status'] = intval($datian['snippet']['args']['status'] ?? 404);
     warning($datian['snippet']['args']['message'] ?? ($datian['snippet']['key'] . ' nicht gefunden'));
     $datian['snippet']['data']['_serve_stop'] = true;

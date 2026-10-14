@@ -4,7 +4,7 @@
  * Snippet: serve/build_write_payload
  * Ebene: serve-hook
  * Zweck: Baut fuer PUT/PATCH/DELETE die Datian-Write-Konfiguration und Payload aus Requestdaten.
- * Args: table, serve_key, fields[*].request_key, empty_as_null, empty_trim, default, config.
+ * Args: table, serve_key (key or method map), fields[*].request_key/context_key, empty_as_null, empty_trim, default, config.
  * Status: aktiv.
  */
 
@@ -31,7 +31,11 @@ if ($table === '') {
     return;
 }
 
-$serveKey = trim((string) ($datian['serve']['arguments']['serve_key'] ?? ($table . '_id')));
+$serveKey = $datian['serve']['arguments']['serve_key'] ?? ($table . '_id');
+if (is_array($serveKey)) {
+    $serveKey = $serveKey[$requestMethod] ?? ($table . '_id');
+}
+$serveKey = trim((string) $serveKey);
 $id = intval($datian['serve']['context'][$serveKey] ?? 0);
 if ($id <= 0) {
     return;
@@ -59,12 +63,19 @@ foreach ($datian['serve']['arguments']['fields'] ?? [] as $field => $options) {
         $options = [];
     }
 
-    $requestKey = $options['request_key'] ?? $field;
-    if (!array_key_exists($requestKey, $requestPayload)) {
-        continue;
+    if (array_key_exists('context_key', $options)) {
+        $contextKey = (string) $options['context_key'];
+        if (!array_key_exists($contextKey, $datian['serve']['context']) || $datian['serve']['context'][$contextKey] === null) {
+            continue;
+        }
+        $rawValue = $datian['serve']['context'][$contextKey];
+    } else {
+        $requestKey = $options['request_key'] ?? $field;
+        if (!array_key_exists($requestKey, $requestPayload)) {
+            continue;
+        }
+        $rawValue = $requestPayload[$requestKey];
     }
-
-    $rawValue = $requestPayload[$requestKey];
     if (!empty($options['empty_as_null'])) {
         $trimEmpty = !empty($options['empty_trim']);
         $isEmpty = $rawValue === null || $rawValue === '';
