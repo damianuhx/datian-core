@@ -2,6 +2,8 @@
 
 function crud_include_model($table)
 {
+    // Model files register into the global $datian, not this function's scope.
+    global $datian;
     if (!is_string($table) || !preg_match('/^[A-Za-z0-9_]+$/', $table)) {
         return false;
     }
